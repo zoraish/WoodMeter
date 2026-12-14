@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 
 const DEFAULT_SETTINGS = {
   business_name: 'WoodMeter Timber Mart',
@@ -14,7 +13,15 @@ const DEFAULT_SETTINGS = {
   language: 'en',
 };
 
-export function createDatabase(dbPath) {
+export async function createDatabase(dbPath) {
+  let DatabaseSync;
+  try {
+    ({ DatabaseSync } = await import('node:sqlite'));
+  } catch (err) {
+    console.warn('node:sqlite unavailable, falling back to JSON store:', err?.message || err);
+    return null;
+  }
+
   if (dbPath && dbPath !== ':memory:') {
     const dir = path.dirname(dbPath);
     fs.mkdirSync(dir, { recursive: true });

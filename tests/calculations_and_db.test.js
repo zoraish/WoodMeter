@@ -9,6 +9,7 @@ import {
   formatCft,
 } from '../src/shared/calculations.js';
 import { createAppServer } from '../src/server.js';
+import { JsonWoodMeterRepository } from '../src/db/jsonRepository.js';
 
 async function invokeApi(server, method, urlPath, body = null) {
   const payload = body ? JSON.stringify(body) : '';
@@ -418,5 +419,38 @@ describe('API & SQLite Persistence End-to-End', () => {
       if (prevDb === undefined) delete process.env.WOODMETER_DB;
       else process.env.WOODMETER_DB = prevDb;
     }
+  });
+
+  it('JsonWoodMeterRepository fallback supports full CRUD, bill recalculation, and reports', () => {
+    const repo = new JsonWoodMeterRepository(null);
+    const cust = repo.createCustomer({ name: 'Fallback Trader', mobile: '9876500000' });
+    const bill = repo.createBill({
+      customerId: cust.id,
+      billDate: '2026-12-14',
+      discount: 100,
+      advancePayment: 1000,
+      items: [
+        { woodType: 'round', woodName: 'Teak Log', lengthInches: 120, circumferenceInches: 36, quantity: 1, ratePerCft: 1500 },
+        { woodType: 'rectangular', woodName: 'Sal Beam', lengthInches: 120, widthInches: 6, heightInches: 4, quantity: 3, ratePerCft: 1200 },
+      ],
+    });
+    assert.equal(bill.items.length, 2);
+    assert.equal(formatCft(bill.rectCft), '5.000');
+
+    const rectItem = bill.items.find((i) => i.woodType === 'rectangular');
+    const upd = repo.updateMeasurement(rectItem.id, { quantity: 6 });
+    assert.equal(formatCft(upd.updatedBill.rectCft), '10.000');
+    assert.equal(upd.updatedBill.totalQuantity, 7);
+
+    const dash = repo.getDashboardStats();
+    assert.equal(dash.totalWoodRecords, 2);
+    assert.equal(dash.totalCustomers, 1);
+
+    const rep = repo.getReports();
+    assert.equal(rep.customerWise.length, 1);
+    assert.equal(rep.daily.length, 1);
+
+    const del = repo.deleteMeasurement(rectItem.id);
+    assert.equal(del.updatedBill.totalPieces, 1);
   });
 });

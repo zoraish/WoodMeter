@@ -4,13 +4,28 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDatabase } from './db/database.js';
 import { WoodMeterRepository, ValidationError } from './db/repositories.js';
+import { JsonWoodMeterRepository } from './db/jsonRepository.js';
 import { generateBillPdf, generateReportPdf } from './utils/pdf.js';
 import { generateReportXlsx } from './utils/xlsx.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const PUBLIC_DIR = path.join(__dirname, 'public');
-const SHARED_DIR = path.join(__dirname, 'shared');
+
+function resolveExistingDir(candidates) {
+  for (const dir of candidates) {
+    if (fs.existsSync(dir)) return dir;
+  }
+  return candidates[0];
+}
+
+const PUBLIC_DIR = resolveExistingDir([
+  path.join(__dirname, 'public'),
+  path.join(process.cwd(), 'src', 'public'),
+]);
+const SHARED_DIR = resolveExistingDir([
+  path.join(__dirname, 'shared'),
+  path.join(process.cwd(), 'src', 'shared'),
+]);
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -106,11 +121,40 @@ export function createAppServer({ dbPath } = {}) {
       ? '/tmp/woodmeter.db'
       : path.join(__dirname, '..', 'data', 'woodmeter.db'));
 
-  const db = createDatabase(resolvedDbPath);
-  const repo = new WoodMeterRepository(db);
+  let db = null;
+  let repo = null;
+  let initPromise = null;
+
+  async function ensureReady() {
+    if (repo) return repo;
+    if (!initPromise) {
+      initPromise = (async () => {
+        try {
+          db = await createDatabase(resolvedDbPath);
+        } catch (err) {
+          console.warn('SQLite init failed, falling back to JSON store:', err?.message || err);
+          db = null;
+        }
+        if (db) {
+          repo = new WoodMeterRepository(db);
+        } else {
+          const jsonPath =
+            resolvedDbPath === ':memory:'
+              ? null
+              : resolvedDbPath.replace(/\.db$/i, '.json');
+          repo = new JsonWoodMeterRepository(jsonPath);
+        }
+        server.db = db;
+        server.repo = repo;
+        return repo;
+      })();
+    }
+    return initPromise;
+  }
 
   const requestHandler = async (req, res) => {
     try {
+      await ensureReady();
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
       const method = req.method.toUpperCase();
@@ -354,7 +398,11 @@ export function createAppServer({ dbPath } = {}) {
   const server = http.createServer(requestHandler);
   server.db = db;
   server.repo = repo;
+  server.ensureReady = ensureReady;
   server.handleHttp = requestHandler;
+  server.closeDb = () => {
+    if (db && typeof db.close === 'function') db.close();
+  };
   return server;
 }
 
