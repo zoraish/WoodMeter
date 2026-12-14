@@ -42,6 +42,27 @@ function sendBinary(res, statusCode, contentType, filename, buffer) {
 }
 
 function readJsonBody(req) {
+  if (req.body !== undefined) {
+    if (req.body === null) return Promise.resolve({});
+    if (Buffer.isBuffer(req.body)) {
+      const str = req.body.toString('utf8').trim();
+      try {
+        return Promise.resolve(str ? JSON.parse(str) : {});
+      } catch {
+        return Promise.reject(new ValidationError('Invalid JSON payload.'));
+      }
+    }
+    if (typeof req.body === 'string') {
+      const str = req.body.trim();
+      try {
+        return Promise.resolve(str ? JSON.parse(str) : {});
+      } catch {
+        return Promise.reject(new ValidationError('Invalid JSON payload.'));
+      }
+    }
+    return Promise.resolve(req.body);
+  }
+
   return new Promise((resolve, reject) => {
     let raw = '';
     req.on('data', (chunk) => {
@@ -81,7 +102,9 @@ export function createAppServer({ dbPath } = {}) {
   const resolvedDbPath =
     dbPath ||
     process.env.WOODMETER_DB ||
-    path.join(__dirname, '..', 'data', 'woodmeter.db');
+    (process.env.VERCEL
+      ? '/tmp/woodmeter.db'
+      : path.join(__dirname, '..', 'data', 'woodmeter.db'));
 
   const db = createDatabase(resolvedDbPath);
   const repo = new WoodMeterRepository(db);

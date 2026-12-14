@@ -22,7 +22,7 @@ export function createDatabase(dbPath) {
 
   const db = new DatabaseSync(dbPath || ':memory:');
   db.exec('PRAGMA foreign_keys = ON;');
-  if (dbPath && dbPath !== ':memory:') {
+  if (dbPath && dbPath !== ':memory:' && !process.env.VERCEL) {
     db.exec('PRAGMA journal_mode = WAL;');
   }
 

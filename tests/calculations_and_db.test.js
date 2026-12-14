@@ -365,4 +365,58 @@ describe('API & SQLite Persistence End-to-End', () => {
 
     server.db.close();
   });
+
+  it('handles Vercel serverless adapter rewrites, pre-parsed req.body, and VERCEL=1 /tmp DB', async () => {
+    const prevVercel = process.env.VERCEL;
+    const prevDb = process.env.WOODMETER_DB;
+    process.env.VERCEL = '1';
+    process.env.WOODMETER_DB = '/tmp/woodmeter_vercel_test.db';
+
+    try {
+      const { default: vercelHandler } = await import('../api/index.js');
+
+      const invokeVercel = (method, urlPath, bodyObj = undefined) =>
+        new Promise((resolve, reject) => {
+          const req = Readable.from([]);
+          req.method = method;
+          req.url = urlPath;
+          req.headers = { host: 'woodmeter.vercel.app' };
+          if (bodyObj !== undefined) {
+            req.body = bodyObj;
+          }
+          const chunks = [];
+          let status = 200;
+          const res = {
+            writeHead(code) {
+              status = code;
+            },
+            end(chunk) {
+              if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+              resolve({ status, text: Buffer.concat(chunks).toString('utf8') });
+            },
+          };
+          vercelHandler(req, res).catch(reject);
+        });
+
+      const rootRes = await invokeVercel('GET', '/api/index?__path=/');
+      assert.equal(rootRes.status, 200);
+      assert.ok(rootRes.text.includes('WoodMeter'));
+
+      const healthRes = await invokeVercel('GET', '/api/index?__path=/api/health');
+      assert.equal(healthRes.status, 200);
+      assert.equal(JSON.parse(healthRes.text).ok, true);
+
+      const postRes = await invokeVercel('POST', '/api/index?__path=/api/customers', {
+        name: 'Vercel Test Buyer',
+        mobile: '9000011111',
+      });
+      assert.equal(postRes.status, 201);
+      assert.equal(JSON.parse(postRes.text).name, 'Vercel Test Buyer');
+    } finally {
+      if (prevVercel === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = prevVercel;
+      if (prevDb === undefined) delete process.env.WOODMETER_DB;
+      else process.env.WOODMETER_DB = prevDb;
+    }
+  });
 });
